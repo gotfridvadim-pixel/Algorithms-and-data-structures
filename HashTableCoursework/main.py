@@ -23,8 +23,6 @@ def main():
     # print(table.get_view())
     for bucket in enumerate(table.get_view(), start=1):
         print(bucket)
-
-
     
 if __name__ == '__main__':
     

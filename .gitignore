@@ -2,6 +2,10 @@
 *.lik
 *.obj
 *.pdb
-*.vscode/**
-*__pycache__/**
+.vscode/
+__pycache__/
 *.docx
+ans.py
+experiments/
+tests/
+humanize/

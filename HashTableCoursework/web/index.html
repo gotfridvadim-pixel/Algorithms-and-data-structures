@@ -8,6 +8,7 @@
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="style.css">
   <script defer src="app.js"></script>
+  <script type="module" src="assets/model-viewer.min.js"></script>
 </head>
 <body>
   <header><div class="wrap bar">
@@ -16,50 +17,107 @@
   </div></header>
   <main class="wrap">
     <section class="hero" aria-labelledby="title">
-      <div><p class="eyebrow">Метод цепочек</p>
+      <div class="hero-copy">
+        <p class="eyebrow">Метод цепочек</p>
         <h1 id="title">Хеш-таблица<span>.</span></h1>
-        <p class="intro">Добавляйте ключи и следите, как хеш-функция распределяет их по корзинам.</p>
+        <p class="intro">Выберите хеш-функцию и проследите путь ключа от строки до корзины.</p>
       </div>
-      <div class="illustration" role="img" aria-label="Индекс корзины равен остатку от деления хеша на число корзин">
-        <span class="orbit"></span><span class="formula">h(k) <i>mod</i> m</span>
+      <div class="illustration">
+        <span class="orbit" aria-hidden="true"></span>
+        <div class="model-frame">
+          <img class="model-poster" src="assets/calculator.webp" alt="" width="480" height="480">
+          <model-viewer id="calculator" alt="Объёмная модель калькулятора. Поверните её мышью или клавишами со стрелками."
+            src="assets/calculator.glb" camera-controls disable-zoom disable-pan disable-tap
+            camera-orbit="24deg 35deg 98%" min-camera-orbit="auto 5deg auto" max-camera-orbit="auto 86deg auto"
+            field-of-view="30deg" shadow-intensity="0.75" shadow-softness="0.9" environment-image="neutral"
+            loading="eager" interaction-prompt="none" touch-action="pan-y">
+            <span slot="pan-target" hidden></span>
+          </model-viewer>
+        </div>
       </div>
     </section>
     <div class="workspace">
-      <section class="panel controls">
-        <h2>Операции</h2>
-        <form id="controls">
-          <fieldset id="fields" disabled>
-            <legend class="sr">Операция с таблицей</legend>
-            <div class="modes">
-              <label><input type="radio" name="action" value="put" checked><span>Вставка</span></label>
-              <label><input type="radio" name="action" value="find"><span>Поиск</span></label>
-              <label><input type="radio" name="action" value="delete"><span>Удаление</span></label>
-            </div>
-            <label class="field">Ключ<input name="key" required maxlength="48" placeholder="Например, дом" autocomplete="off"></label>
-            <label class="field" id="value-field">Значение<input name="value" required maxlength="96" placeholder="Например, здание" autocomplete="off"></label>
-            <button id="submit">Добавить в таблицу</button>
-          </fieldset>
-        </form>
-        <div class="feedback" role="status"><p id="result">Загружаем таблицу…</p><code id="calculation"></code></div>
-        <button id="retry" class="secondary" hidden>Повторить загрузку</button>
-        <noscript>Включите JavaScript для работы с таблицей.</noscript>
+      <section class="panel controls" aria-label="Управление таблицей">
+        <div id="setup-view" class="view">
+          <h2 id="setup-title">Параметры таблицы</h2>
+          <form id="setup" aria-labelledby="setup-title">
+            <fieldset id="setup-fields" disabled>
+              <legend class="sr">Настройки новой таблицы</legend>
+              <label class="field" for="hash-function">Хеш-функция</label>
+              <div class="select-wrap">
+                <select id="hash-function" name="hash_function">
+                  <option value="additive">Аддитивная</option>
+                  <option value="polynomial">Полиномиальная</option>
+                </select>
+              </div>
+              <label class="field" for="initial-capacity">Начальная вместимость</label>
+              <div class="input-unit">
+                <input id="initial-capacity" name="capacity" type="number" min="1" max="4096" step="1" required value="4">
+                <span aria-hidden="true">корзин</span>
+              </div>
+              <label class="switch-row">
+                <span>Авторехеширование</span>
+                <input id="auto-resize" type="checkbox" name="auto_resize" role="switch" aria-describedby="resize-hint" checked>
+                <span class="track" aria-hidden="true"></span>
+              </label>
+              <p id="resize-hint" class="hint">При α ≥ 1 следующая вставка нового ключа удвоит число корзин.</p>
+              <p id="reset-hint" class="notice" hidden>Применение новых параметров очистит все пары.</p>
+              <div class="actions">
+                <button id="create" class="primary" type="submit">Создать таблицу</button>
+                <button id="cancel" class="quiet" type="button" hidden>Отмена</button>
+              </div>
+            </fieldset>
+          </form>
+        </div>
+        <div id="work-view" class="view" hidden>
+          <div class="panel-heading"><h2>Операции</h2><button id="edit" class="quiet" type="button">Параметры</button></div>
+          <p class="config-summary" id="config-summary"></p>
+          <form id="controls">
+            <fieldset id="fields" disabled>
+              <legend class="sr">Операция с таблицей</legend>
+              <div class="modes">
+                <label><input type="radio" name="action" value="put" checked><span>Вставка</span></label>
+                <label><input type="radio" name="action" value="find"><span>Поиск</span></label>
+                <label><input type="radio" name="action" value="delete"><span>Удаление</span></label>
+              </div>
+              <label class="field" for="key">Ключ</label>
+              <input id="key" name="key" required maxlength="48" placeholder="Например, кот" autocomplete="off">
+              <div id="value-field">
+                <label class="field" for="value">Значение</label>
+                <input id="value" name="value" required maxlength="96" placeholder="Например, животное" autocomplete="off">
+              </div>
+              <button id="submit" class="primary" type="submit">Добавить в таблицу</button>
+            </fieldset>
+          </form>
+        </div>
+        <div class="feedback" role="status" aria-atomic="true"><p id="result">Загружаем параметры…</p><code id="calculation"></code></div>
+        <button id="retry" class="quiet" type="button" hidden>Повторить загрузку</button>
+        <noscript>Для управления таблицей включите JavaScript.</noscript>
       </section>
       <section class="panel board" aria-labelledby="board-title">
-        <div class="board-head"><h2 id="board-title">Состояние таблицы</h2><span class="capacity" id="capacity"></span></div>
-        <div class="plot">
+        <div class="board-head"><h2 id="board-title">Состояние таблицы</h2><span id="capacity" class="capacity"></span></div>
+        <div id="empty-board" class="plot empty-panel">
+          <div class="diagram" aria-hidden="true"><span>k</span><i></i><span>h(k) mod m</span><i></i><span>i</span></div>
+          <h3>Здесь появятся корзины</h3>
+          <p>Создайте таблицу, чтобы добавлять и искать пары.</p>
+        </div>
+        <div id="live-board" class="plot" hidden>
           <div class="column-head"><span>Индекс</span><span>Цепочка</span></div>
           <ol id="buckets" start="0" aria-label="Корзины"></ol>
         </div>
         <div class="stats">
           <div><span>Пар в таблице</span><strong id="size">—</strong></div>
-          <div><span>Загрузка</span><strong id="load">—</strong></div>
+          <div class="alpha"><span>Коэффициент загрузки α</span><strong id="load">—</strong><small id="load-breakdown">n / m</small></div>
           <div><span>Макс. цепочка</span><strong id="longest">—</strong></div>
         </div>
       </section>
     </div>
     <details id="principle"><summary>Как это работает</summary>
-      <p>Хеш-функция складывает коды символов ключа. Остаток от деления суммы на число корзин задаёт индекс. У слов «кот» и «ток» одинаковая сумма, поэтому обе пары попадают в одну цепочку. При поиске Python проверяет её узлы по очереди.</p>
-      <p>При вставке нового ключа в таблицу с загрузкой 100 % число корзин удваивается. Python заново распределяет пары по индексам. Повторная вставка существующего ключа обновляет его значение.</p>
+      <div class="principle-copy">
+        <p><strong>Индекс корзины</strong> равен остатку от деления хеша ключа на текущее число корзин. Если индексы совпадают, пары образуют цепочку.</p>
+        <p><strong>Аддитивная функция</strong> складывает коды символов. Поэтому ключи «кот» и «ток» всегда попадают в одну корзину. <strong>Полиномиальная</strong> учитывает порядок символов. Начиная с нуля, она на каждом шаге вычисляет <code>h = 31 × h + код символа</code>.</p>
+        <p><strong>Коэффициент загрузки α = n / m</strong>, где n — число пар, m — текущее число корзин. При включённом авторехешировании вставка нового ключа при α ≥ 1 удваивает вместимость и перераспределяет пары. При выключенном режиме α может превышать 1. Обновление значения существующего ключа сохраняет число пар.</p>
+      </div>
     </details>
   </main>
 </body>

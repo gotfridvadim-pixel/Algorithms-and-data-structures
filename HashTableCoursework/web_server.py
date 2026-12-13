@@ -7,8 +7,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Lock
 from urllib.parse import urlsplit
+from uuid import uuid4
 
-from hash_functions import additive_hash
+from hash_functions import additive_hash, polynomial_hash
 from hash_table import HashTable
 
 
@@ -17,14 +18,12 @@ ASSETS = {
     "/": ("index.html", "text/html"),
     "/style.css": ("style.css", "text/css"),
     "/app.js": ("app.js", "text/javascript"),
+    "/assets/calculator.glb": ("assets/calculator.glb", "model/gltf-binary"),
+    "/assets/calculator.webp": ("assets/calculator.webp", "image/webp"),
+    "/assets/model-viewer.min.js": ("assets/model-viewer.min.js", "text/javascript"),
 }
-
-
-def example_table():
-    table = HashTable(capacity=4, hash_func=additive_hash)
-    for key, value in [("лес", "глушь"), ("кот", "животное"), ("ток", "электричество")]:
-        table.insert(key, value)
-    return table
+HASH_FUNCTIONS = {"additive": additive_hash, "polynomial": polynomial_hash}
+MAX_INITIAL_CAPACITY = 4096
 
 
 def field(data, name, limit):
@@ -35,7 +34,7 @@ def field(data, name, limit):
     return value.strip()
 
 
-def apply_operation(table, data):
+def apply_operation(table, data, hash_func):
     action = data.get("action")
     key = field(data, "key", 48)
     if action == "put":
@@ -52,15 +51,67 @@ def apply_operation(table, data):
         message = f"Ключ «{key}» удалён." if exists else f"Ключ «{key}» отсутствует."
     else:
         raise ValueError("Выберите добавление, поиск или удаление.")
-    buckets = table.get_view()
-    hash_value = additive_hash(key)
-    return dict(buckets=buckets, key=key, hash=hash_value, index=hash_value % len(buckets), message=message)
+    return key, hash_func(key), message
+
+
+class TableChanged(ValueError):
+    """The requested table does not exist or has been replaced in another tab."""
+
+
+class TableState:
+    def __init__(self):
+        self.table = None
+        self.settings = None
+        self.table_id = None
+
+    def snapshot(self):
+        buckets = [] if self.table is None else self.table.get_view()
+        size = len(self.table) if buckets else 0
+        return dict(buckets=buckets, settings=self.settings, table_id=self.table_id,
+                    size=size, alpha=size / len(buckets) if buckets else None)
+
+    def check_id(self, data):
+        if "table_id" in data and data["table_id"] != self.table_id:
+            raise TableChanged("Таблицу уже изменили. Показано её текущее состояние.")
+
+    def configure(self, data):
+        name = data.get("hash_function")
+        capacity = data.get("capacity")
+        auto_resize = data.get("auto_resize")
+        if not isinstance(name, str) or name not in HASH_FUNCTIONS:
+            raise ValueError("Выберите аддитивную или полиномиальную хеш-функцию.")
+        if type(capacity) is not int or not 1 <= capacity <= MAX_INITIAL_CAPACITY:
+            raise ValueError(f"Начальная вместимость — целое число от 1 до {MAX_INITIAL_CAPACITY}.")
+        if type(auto_resize) is not bool:
+            raise ValueError("Укажите, включено ли авторехеширование.")
+        settings = dict(hash_function=name, capacity=capacity, auto_resize=auto_resize)
+        if settings != self.settings:
+            self.check_id(data)
+            self.table = HashTable(capacity=capacity, hash_func=HASH_FUNCTIONS[name],
+                                   auto_resize=auto_resize)
+            self.settings = settings
+            self.table_id = uuid4().hex
+        return self.snapshot()
+
+    def operate(self, data):
+        if self.table is None:
+            raise TableChanged("Сначала задайте параметры и создайте таблицу.")
+        self.check_id(data)
+        hash_func = HASH_FUNCTIONS[self.settings["hash_function"]]
+        key, hash_value, message = apply_operation(self.table, data, hash_func)
+        state = self.snapshot()
+        # JavaScript numbers would round a long polynomial hash before display.
+        display_hash = hash_value if hash_value < 2**53 else str(hash_value)
+        state.update(key=key, hash=display_hash, index=hash_value % len(state["buckets"]),
+                     message=message)
+        return state
 
 
 class Handler(BaseHTTPRequestHandler):
     def respond(self, status, content, mime):
         self.send_response(status)
-        self.send_header("Content-Type", mime + "; charset=utf-8")
+        utf8 = mime.startswith("text/") or mime == "application/json"
+        self.send_header("Content-Type", mime + ("; charset=utf-8" if utf8 else ""))
         self.send_header("Content-Length", str(len(content)))
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
@@ -73,15 +124,16 @@ class Handler(BaseHTTPRequestHandler):
         path = urlsplit(self.path).path
         if path == "/api/table":
             with self.server.table_lock:
-                buckets = self.server.table.get_view()
-            return self.json_response(200, {"buckets": buckets})
+                state = self.server.state.snapshot()
+            return self.json_response(200, state)
         if path in ASSETS:
             name, mime = ASSETS[path]
             return self.respond(200, (WEB / name).read_bytes(), mime)
         self.send_error(HTTPStatus.NOT_FOUND)
 
     def do_POST(self):
-        if urlsplit(self.path).path != "/api/operation":
+        path = urlsplit(self.path).path
+        if path not in ("/api/table", "/api/operation"):
             return self.send_error(HTTPStatus.NOT_FOUND)
         if self.headers.get_content_type() != "application/json":
             return self.json_response(415, {"error": "Ожидается JSON."})
@@ -93,7 +145,14 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(data, dict):
                 raise ValueError("Ожидается объект JSON.")
             with self.server.table_lock:
-                result = apply_operation(self.server.table, data)
+                if path == "/api/table":
+                    result = self.server.state.configure(data)
+                else:
+                    result = self.server.state.operate(data)
+        except TableChanged as error:
+            with self.server.table_lock:
+                state = self.server.state.snapshot()
+            return self.json_response(409, dict(error=str(error), state=state))
         except (ValueError, RecursionError) as error:
             return self.json_response(400, {"error": str(error)})
         self.json_response(200, result)
@@ -104,7 +163,7 @@ if __name__ == "__main__":
     parser.add_argument("--port", type=int, default=8000)
     port = parser.parse_args().port
     with ThreadingHTTPServer(("127.0.0.1", port), Handler) as server:
-        server.table = example_table()
+        server.state = TableState()
         server.table_lock = Lock()
         print(f"http://127.0.0.1:{server.server_port}/", flush=True)
         try:
