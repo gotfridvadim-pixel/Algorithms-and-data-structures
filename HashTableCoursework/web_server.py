@@ -2,6 +2,8 @@
 
 import argparse
 import json
+import sys
+import webbrowser
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -159,13 +161,20 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
+    packaged = getattr(sys, "frozen", False)
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--port", type=int, default=8000)
-    port = parser.parse_args().port
-    with ThreadingHTTPServer(("127.0.0.1", port), Handler) as server:
+    parser.add_argument("--port", type=int, default=0 if packaged else 8000)
+    parser.add_argument("--no-browser", action="store_true", help="Не открывать браузер при запуске EXE")
+    args = parser.parse_args()
+    with ThreadingHTTPServer(("127.0.0.1", args.port), Handler) as server:
         server.state = TableState()
         server.table_lock = Lock()
-        print(f"http://127.0.0.1:{server.server_port}/", flush=True)
+        url = f"http://127.0.0.1:{server.server_port}/"
+        print(url, flush=True)
+        if packaged:
+            print("Оставьте это окно открытым. Для остановки нажмите Ctrl+C.", flush=True)
+            if not args.no_browser:
+                webbrowser.open(url)
         try:
             server.serve_forever()
         except KeyboardInterrupt:
