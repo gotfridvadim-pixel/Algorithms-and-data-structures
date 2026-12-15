@@ -4,7 +4,7 @@
 *.pdb
 .vscode/
 __pycache__/
-*.docx
+
 ans.py
 experiments/
 tests/
